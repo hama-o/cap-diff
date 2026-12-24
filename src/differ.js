@@ -1,4 +1,4 @@
-﻿const SEVERITY_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+const SEVERITY_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 
 function buildEvidence(cap, { isNewPackage, hasNetworkChange, hasHookChange }) {
   const evidence = [];

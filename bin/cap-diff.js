@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 import { fetchPackageFiles } from '../src/fetcher.js';
 import { analyzePackage } from '../src/analyzer.js';
 import { diffProfiles, auditNewProfile } from '../src/differ.js';

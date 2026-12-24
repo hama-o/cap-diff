@@ -1,4 +1,4 @@
-﻿const useColor = !process.env.NO_COLOR && process.stdout.isTTY;
+const useColor = !process.env.NO_COLOR && process.stdout.isTTY;
 
 const c = {
   reset: useColor ? '\x1b[0m' : '',

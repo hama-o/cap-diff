@@ -1,4 +1,4 @@
-﻿import { createGunzip } from 'node:zlib';
+import { createGunzip } from 'node:zlib';
 import { Readable } from 'node:stream';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import tar from 'tar-stream';

@@ -1,4 +1,4 @@
-﻿# cap-diff
+# cap-diff
 
 **Local, zero-exec capability diff for npm package updates.**  
 Stop digging through 5,000-line minified Dependabot diffs. `cap-diff` compares `oldVersion` vs. `newVersion` in memory, surfaces only the **newly introduced capabilities** with explainable evidence and code snippets, and outputs terminal reports, PR Markdown, or SARIF 2.1.0 for GitHub Code Scanning.

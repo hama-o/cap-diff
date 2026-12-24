@@ -1,4 +1,4 @@
-﻿import * as acorn from 'acorn';
+import * as acorn from 'acorn';
 import * as walk from 'acorn-walk';
 
 const LIFECYCLE_HOOKS = new Set([

@@ -1,4 +1,4 @@
-﻿name: Dependency Capability Diff
+name: Dependency Capability Diff
 
 on:
   pull_request:
