@@ -1,0 +1,45 @@
+﻿name: Dependency Capability Diff
+
+on:
+  pull_request:
+    paths:
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  cap-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run cap-diff
+        id: capdiff
+        continue-on-error: true
+        run: |
+          npx cap-diff --lockfile --base origin/${{ github.base_ref }} --markdown > cap-diff-report.md
+
+      - name: Comment PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('cap-diff-report.md', 'utf8');
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body
+            });
+
+      - name: Enforce security gate
+        if: steps.capdiff.outcome == 'failure'
+        run: exit 1

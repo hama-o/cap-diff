@@ -1,0 +1,45 @@
+﻿{
+  "name": "cap-diff",
+  "version": "0.3.0",
+  "description": "Local, zero-exec capability diff for npm package updates. Surface new risks with explainable reports and SARIF output.",
+  "type": "module",
+  "bin": {
+    "cap-diff": "./bin/cap-diff.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hama-o/cap-diff.git"
+  },
+  "homepage": "https://github.com/hama-o/cap-diff#readme",
+  "bugs": {
+    "url": "https://github.com/hama-o/cap-diff/issues"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "security",
+    "supply-chain",
+    "npm",
+    "ast",
+    "diff",
+    "sarif",
+    "devsecops",
+    "dependabot"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "acorn": "^8.14.0",
+    "acorn-walk": "^8.3.4",
+    "tar-stream": "^3.1.7"
+  }
+}
