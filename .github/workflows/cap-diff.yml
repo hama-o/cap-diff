@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  security-events: write
 
 jobs:
   cap-diff:
@@ -21,25 +22,33 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run cap-diff
+      - name: Run cap-diff (single pass for Markdown + SARIF)
         id: capdiff
         continue-on-error: true
         run: |
-          npx cap-diff --lockfile --base origin/${{ github.base_ref }} --markdown > cap-diff-report.md
+          npx --yes cap-diff --lockfile --base origin/${{ github.base_ref }} \
+            --markdown-out cap-diff-report.md \
+            --sarif-out cap-diff.sarif
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always() && hashFiles('cap-diff.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: cap-diff.sarif
 
       - name: Comment PR
+        if: always() && hashFiles('cap-diff-report.md') != ''
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
-            const body = fs.readFileSync('cap-diff-report.md', 'utf8');
             await github.rest.issues.createComment({
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body
+              body: fs.readFileSync('cap-diff-report.md', 'utf8')
             });
 
       - name: Enforce security gate
-        if: steps.capdiff.outcome == 'failure'
+        if: steps.capdiff.outcome != 'success'
         run: exit 1

@@ -9,6 +9,14 @@ const LIFECYCLE_HOOKS = new Set([
 const BINARY_EXTENSIONS = /\.(node|wasm|exe|dll|so|dylib|sh|ps1|bat|cmd)$/i;
 const JS_EXTENSIONS = /\.(js|mjs|cjs)$/i;
 
+const BENIGN_ENV_VARS = new Set([
+  'NODE_ENV', 'DEBUG', 'NO_COLOR', 'FORCE_COLOR', 'CI', 'TERM', 'COLORTERM',
+  'TZ', 'LANG', 'LC_ALL', 'PORT', 'HOST', 'BROWSER', 'NODE_DEBUG',
+  'npm_lifecycle_event', 'npm_package_version', 'npm_package_name',
+]);
+
+const SENSITIVE_ENV_PATTERN = /(TOKEN|SECRET|KEY|PASS|PWD|CREDENTIAL|AUTH|COOKIE|SESSION|PRIVATE|NPM_|AWS_|GH_|GITHUB_|GITLAB_|STRIPE_|OPENAI_|ANTHROPIC_|GEMINI_|DATABASE_URL|MONGO|REDIS)/i;
+
 const MODULE_CAPABILITIES = {
   child_process: { category: 'SHELL_EXEC', severity: 'CRITICAL', title: 'Shell / process execution', label: 'import child_process', why: 'Allows spawning arbitrary OS commands during install or runtime.' },
   worker_threads: { category: 'SHELL_EXEC', severity: 'HIGH', title: 'Worker thread execution', label: 'import worker_threads', why: 'Introduces background thread execution capability.' },
@@ -31,10 +39,12 @@ const SENSITIVE_PATHS = [
 ];
 
 const IGNORED_URL_HOSTS = new Set([
-  'github.com', '[www.github.com](https://www.github.com)', 'npmjs.org', 'www.npmjs.org',
+  'github.com', 'www.github.com', 'npmjs.org', 'www.npmjs.org',
   'registry.npmjs.org', 'opensource.org', 'spdx.org', 'nodejs.org',
   'developer.mozilla.org', 'localhost', '127.0.0.1',
 ]);
+
+const NETWORK_SINK_METHODS = new Set(['request', 'get', 'post', 'put', 'connect', 'send', 'lookup', 'resolve', 'resolveTxt']);
 
 function resolveStaticString(node) {
   if (!node) return null;
@@ -48,6 +58,69 @@ function resolveStaticString(node) {
     if (left !== null && right !== null) return left + right;
   }
   return null;
+}
+
+function classifyEnvVar(envKey) {
+  if (BENIGN_ENV_VARS.has(envKey)) {
+    return {
+      severity: 'LOW',
+      title: 'Standard environment flag read',
+      why: `Reads common runtime flag "${envKey}". Usually benign, shown for completeness.`,
+    };
+  }
+  if (SENSITIVE_ENV_PATTERN.test(envKey)) {
+    return {
+      severity: 'HIGH',
+      title: 'Sensitive environment variable access',
+      why: `Reads credential/secret-like environment variable "${envKey}" which was not accessed in the previous version.`,
+    };
+  }
+  return {
+    severity: 'MEDIUM',
+    title: 'New environment variable access',
+    why: `Reads environment variable "${envKey}" which was not accessed in the previous version.`,
+  };
+}
+
+function isProcessEnvNode(node) {
+  return (
+    node?.type === 'MemberExpression' &&
+    node.object?.type === 'Identifier' &&
+    node.object.name === 'process' &&
+    ((!node.computed && node.property?.name === 'env') ||
+      (node.computed && resolveStaticString(node.property) === 'env'))
+  );
+}
+
+function extractEnvSource(node) {
+  if (!node) return null;
+  if (isProcessEnvNode(node)) return 'process.env';
+  if (node.type === 'MemberExpression' && isProcessEnvNode(node.object)) {
+    const key = node.computed ? resolveStaticString(node.property) : node.property?.name;
+    return key ? `process.env.${key}` : 'process.env[<dynamic>]';
+  }
+  return null;
+}
+
+function findTaintedSourceInSubtree(node, taintedVars) {
+  if (!node) return null;
+  let found = null;
+  walk.simple(node, {
+    Identifier(idNode) {
+      if (!found && taintedVars.has(idNode.name)) {
+        found = taintedVars.get(idNode.name);
+      }
+    },
+    MemberExpression(memNode) {
+      if (!found) {
+        const direct = extractEnvSource(memNode);
+        if (direct && !direct.startsWith('process.env.NODE_ENV') && !direct.startsWith('process.env.DEBUG')) {
+          found = direct;
+        }
+      }
+    },
+  });
+  return found;
 }
 
 function shannonEntropy(str) {
@@ -156,6 +229,72 @@ export function analyzePackage(files, skippedFiles = []) {
 
     const lines = code.split(/\r?\n/);
 
+    // Pass 1: Collect intra-file taint sources (variables holding env secrets or sensitive data)
+    const taintedVars = new Map();
+    const recordEnvKey = (envKey, line, snippet) => {
+      const info = classifyEnvVar(envKey);
+      record({
+        category: 'ENV_ACCESS',
+        severity: info.severity,
+        title: info.title,
+        detail: `process.env.${envKey}`,
+        why: info.why,
+        file: filePath,
+        line,
+        snippet,
+      });
+    };
+
+    walk.simple(ast, {
+      VariableDeclarator(node) {
+        const line = node.loc?.start?.line;
+        const snippet = getLineSnippet(lines, line);
+
+        // Destructuring: const { NPM_TOKEN, NODE_ENV } = process.env
+        if (node.id?.type === 'ObjectPattern' && isProcessEnvNode(node.init)) {
+          for (const prop of node.id.properties) {
+            if (prop.type === 'Property') {
+              const keyName = prop.key?.name || resolveStaticString(prop.key);
+              const localName = prop.value?.type === 'Identifier' ? prop.value.name : keyName;
+              if (keyName) {
+                recordEnvKey(keyName, line, snippet);
+                if (!BENIGN_ENV_VARS.has(keyName) && localName) {
+                  taintedVars.set(localName, `process.env.${keyName}`);
+                }
+              }
+            }
+          }
+          return;
+        }
+
+        // Direct assignment: const token = process.env.NPM_TOKEN
+        if (node.id?.type === 'Identifier' && node.init) {
+          const direct = extractEnvSource(node.init);
+          if (direct) {
+            const keyName = direct.startsWith('process.env.') ? direct.slice('process.env.'.length) : null;
+            if (!keyName || !BENIGN_ENV_VARS.has(keyName)) {
+              taintedVars.set(node.id.name, direct);
+            }
+          } else {
+            const nested = findTaintedSourceInSubtree(node.init, taintedVars);
+            if (nested) taintedVars.set(node.id.name, nested);
+          }
+        }
+      },
+
+      AssignmentExpression(node) {
+        if (node.left?.type === 'Identifier' && node.right) {
+          const direct = extractEnvSource(node.right);
+          if (direct) {
+            taintedVars.set(node.left.name, direct);
+          } else {
+            const nested = findTaintedSourceInSubtree(node.right, taintedVars);
+            if (nested) taintedVars.set(node.left.name, nested);
+          }
+        }
+      },
+    });
+
     const recordModule = (modName, line) => {
       const cap = MODULE_CAPABILITIES[normalizeModuleName(modName)];
       if (cap) {
@@ -172,6 +311,26 @@ export function analyzePackage(files, skippedFiles = []) {
       }
     };
 
+    const checkExfilSink = (sinkName, argNodes, line, snippet) => {
+      for (const arg of argNodes) {
+        const source = findTaintedSourceInSubtree(arg, taintedVars);
+        if (source) {
+          record({
+            category: 'EXFILTRATION_FLOW',
+            severity: 'CRITICAL',
+            title: 'Environment data flows to outbound network sink',
+            detail: `${source} -> ${sinkName}()`,
+            why: `Data originating from ${source} is passed into ${sinkName}(), a strong indicator of potential credential exfiltration.`,
+            file: filePath,
+            line,
+            snippet,
+          });
+          break;
+        }
+      }
+    };
+
+    // Pass 2: Full capability & sink analysis
     walk.ancestor(ast, {
       ImportDeclaration(node) {
         if (typeof node.source?.value === 'string') {
@@ -238,6 +397,17 @@ export function analyzePackage(files, skippedFiles = []) {
             why: 'Introduces an outbound HTTP/HTTPS request using the global fetch API.',
             file: filePath, line, snippet,
           });
+          checkExfilSink('fetch', node.arguments, line, snippet);
+        }
+
+        // Network method sinks (e.g., https.request, http.get, ws.send, dns.resolveTxt)
+        if (
+          node.callee.type === 'MemberExpression' &&
+          !node.callee.computed &&
+          NETWORK_SINK_METHODS.has(node.callee.property?.name)
+        ) {
+          const objName = node.callee.object?.name || 'network';
+          checkExfilSink(`${objName}.${node.callee.property.name}`, node.arguments, line, snippet);
         }
 
         if (
@@ -282,6 +452,7 @@ export function analyzePackage(files, skippedFiles = []) {
             why: 'Opens a persistent bidirectional network channel.',
             file: filePath, line, snippet,
           });
+          checkExfilSink('WebSocket', node.arguments, line, snippet);
         }
       },
 
@@ -290,24 +461,11 @@ export function analyzePackage(files, skippedFiles = []) {
         const snippet = getLineSnippet(lines, line);
         const parent = ancestors[ancestors.length - 2];
 
-        // Case A: Specific or dynamic property on process.env (e.g., process.env.NPM_TOKEN or process.env[k])
-        if (
-          node.object?.type === 'MemberExpression' &&
-          node.object.object?.type === 'Identifier' &&
-          node.object.object.name === 'process' &&
-          ((!node.object.computed && node.object.property?.name === 'env') ||
-            (node.object.computed && resolveStaticString(node.object.property) === 'env'))
-        ) {
+        // Case A: process.env.KEY or process.env[dynamic]
+        if (isProcessEnvNode(node.object)) {
           const envKey = node.computed ? resolveStaticString(node.property) : node.property?.name;
           if (envKey) {
-            record({
-              category: 'ENV_ACCESS',
-              severity: 'HIGH',
-              title: 'New environment variable access',
-              detail: `process.env.${envKey}`,
-              why: `Reads the specific environment variable "${envKey}" which was not read in the previous version.`,
-              file: filePath, line, snippet,
-            });
+            recordEnvKey(envKey, line, snippet);
           } else {
             record({
               category: 'ENV_ACCESS',
@@ -321,15 +479,11 @@ export function analyzePackage(files, skippedFiles = []) {
           return;
         }
 
-        // Case B: Whole process.env object passed/enumerated (only if NOT the inner object of process.env.KEY)
-        if (
-          node.object?.type === 'Identifier' &&
-          node.object.name === 'process' &&
-          ((!node.computed && node.property?.name === 'env') ||
-            (node.computed && resolveStaticString(node.property) === 'env'))
-        ) {
-          const isPartOfPropertyAccess = parent?.type === 'MemberExpression' && parent.object === node;
-          if (!isPartOfPropertyAccess) {
+        // Case B: Full process.env object (skip if part of process.env.KEY or already handled destructuring)
+        if (isProcessEnvNode(node)) {
+          const isPropertyObj = parent?.type === 'MemberExpression' && parent.object === node;
+          const isDestructured = parent?.type === 'VariableDeclarator' && parent.id?.type === 'ObjectPattern';
+          if (!isPropertyObj && !isDestructured) {
             record({
               category: 'ENV_ACCESS',
               severity: 'HIGH',

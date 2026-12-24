@@ -1,6 +1,6 @@
 {
   "name": "cap-diff",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Local, zero-exec capability diff for npm package updates. Surface new risks with explainable reports and SARIF output.",
   "type": "module",
   "bin": {
@@ -21,7 +21,8 @@
     "url": "https://github.com/hama-o/cap-diff/issues"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "test:live": "node test/live-bench.mjs"
   },
   "keywords": [
     "security",

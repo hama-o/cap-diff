@@ -111,25 +111,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Run cap-diff (Markdown)
+      - name: Run cap-diff (single pass for Markdown + SARIF)
         id: capdiff
         continue-on-error: true
-        run: npx cap-diff --lockfile --base origin/${{ github.base_ref }} --markdown > cap-diff-report.md
-
-      - name: Run cap-diff (SARIF)
-        continue-on-error: true
-        run: npx cap-diff --lockfile --base origin/${{ github.base_ref }} --sarif > cap-diff.sarif
+        run: |
+          npx --yes cap-diff --lockfile --base origin/${{ github.base_ref }} \
+            --markdown-out cap-diff-report.md \
+            --sarif-out cap-diff.sarif
 
       - name: Upload SARIF to GitHub Code Scanning
+        if: always() && hashFiles('cap-diff.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: cap-diff.sarif
 
       - name: Comment PR
+        if: always() && hashFiles('cap-diff-report.md') != ''
         uses: actions/github-script@v7
         with:
           script: |
@@ -142,7 +144,7 @@ jobs:
             });
 
       - name: Enforce security gate
-        if: steps.capdiff.outcome == 'failure'
+        if: steps.capdiff.outcome != 'success'
         run: exit 1
 ```
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
 import { fetchPackageFiles } from '../src/fetcher.js';
 import { analyzePackage } from '../src/analyzer.js';
 import { diffProfiles, auditNewProfile } from '../src/differ.js';
@@ -7,26 +8,29 @@ import { formatReport, formatBatchReport } from '../src/reporter.js';
 
 function printUsage() {
   console.log(`
-cap-diff v0.3.0 - Local, zero-exec capability diff for npm package updates
+cap-diff v0.4.0 - Local, zero-exec capability diff for npm package updates
 
 Usage:
   cap-diff <pkg@oldVersion> <pkg@newVersion> [options]
   cap-diff --lockfile [oldLockfile newLockfile] [options]
 
 Options:
-  --lockfile       Audit all updated & newly added packages in package-lock.json
-  --base <ref>     Git ref to compare lockfile against (default: HEAD)
-  --file <path>    Path to lockfile (default: package-lock.json)
-  --markdown       Output GitHub PR-ready Markdown report
-  --sarif          Output SARIF 2.1.0 JSON for GitHub Code Scanning
-  --json           Output machine-readable JSON
-  --strict         Exit with code 1 on MEDIUM signals as well
-  --allow-errors   Do not fail CI if a package fails to download (default: fail-closed)
-  -h, --help       Show this help message
+  --lockfile            Audit all updated & newly added packages in package-lock.json
+  --base <ref>          Git ref to compare lockfile against (default: HEAD)
+  --file <path>         Path to lockfile (default: package-lock.json)
+  --markdown            Print GitHub PR-ready Markdown report to stdout
+  --sarif               Print SARIF 2.1.0 JSON to stdout
+  --json                Print machine-readable JSON to stdout
+  --markdown-out <file> Write Markdown report to file (can be combined with --sarif-out)
+  --sarif-out <file>    Write SARIF 2.1.0 report to file
+  --json-out <file>     Write JSON report to file
+  --strict              Exit with code 1 on MEDIUM signals as well
+  --allow-errors        Do not fail CI if a package fails to download (default: fail-closed)
+  -h, --help            Show this help message
 `.trim());
 }
 
-function getFlagValue(args, flag, fallback) {
+function getFlagValue(args, flag, fallback = null) {
   const idx = args.indexOf(flag);
   if (idx !== -1 && idx + 1 < args.length) return args[idx + 1];
   return fallback;
@@ -75,10 +79,14 @@ async function main() {
   const strict = args.includes('--strict');
   const allowErrors = args.includes('--allow-errors');
   const isLockfile = args.includes('--lockfile');
+
   const baseRef = getFlagValue(args, '--base', 'HEAD');
   const filePath = getFlagValue(args, '--file', 'package-lock.json');
+  const markdownOut = getFlagValue(args, '--markdown-out');
+  const sarifOut = getFlagValue(args, '--sarif-out');
+  const jsonOut = getFlagValue(args, '--json-out');
 
-  const flagsWithValues = new Set(['--base', '--file']);
+  const flagsWithValues = new Set(['--base', '--file', '--markdown-out', '--sarif-out', '--json-out']);
   const positional = [];
   for (let i = 0; i < args.length; i++) {
     if (flagsWithValues.has(args[i])) {
@@ -98,7 +106,6 @@ async function main() {
 
     const { updates, added } = diffLockfiles(oldJson, newJson);
 
-    // Deduplicate identical spec pairs across nested node_modules paths
     const tasks = [];
     const seen = new Set();
     for (const u of updates) {
@@ -135,6 +142,10 @@ async function main() {
     const hasFailError = !allowErrors && errors.length > 0;
     const exitCode = hasFailError ? 2 : hasRisk ? 1 : 0;
 
+    if (markdownOut) writeFileSync(markdownOut, formatBatchReport({ results, errors, exitCode, markdown: true }), 'utf8');
+    if (sarifOut) writeFileSync(sarifOut, formatBatchReport({ results, errors, exitCode, sarif: true }), 'utf8');
+    if (jsonOut) writeFileSync(jsonOut, formatBatchReport({ results, errors, exitCode, json: true }), 'utf8');
+
     console.log(formatBatchReport({ results, errors, exitCode, json, markdown, sarif }));
     process.exit(exitCode);
   }
@@ -145,6 +156,10 @@ async function main() {
   }
 
   const { oldSpec, newSpec, diff } = await auditUpdate(positional[0], positional[1], strict);
+  if (markdownOut) writeFileSync(markdownOut, formatReport({ oldSpec, newSpec, diff, markdown: true }), 'utf8');
+  if (sarifOut) writeFileSync(sarifOut, formatReport({ oldSpec, newSpec, diff, sarif: true }), 'utf8');
+  if (jsonOut) writeFileSync(jsonOut, formatReport({ oldSpec, newSpec, diff, json: true }), 'utf8');
+
   console.log(formatReport({ oldSpec, newSpec, diff, json, markdown, sarif }));
   process.exit(diff.exitCode);
 }
