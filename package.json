@@ -21,7 +21,7 @@
     "url": "https://github.com/hama-o/cap-diff/issues"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/analyzer.test.js test/corpus.test.js test/lockfile.test.js",
     "test:live": "node test/live-bench.mjs"
   },
   "keywords": [

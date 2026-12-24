@@ -74,8 +74,8 @@ export function diffLockfiles(oldJson, newJson) {
 export function loadLockfilePair({ baseRef = 'HEAD', filePath = 'package-lock.json', oldFile = null, newFile = null } = {}) {
   if (oldFile && newFile) {
     return {
-      oldJson: JSON.parse(readFileSync(oldFile, 'utf8')),
-      newJson: JSON.parse(readFileSync(newFile, 'utf8')),
+      oldJson: JSON.parse(readFileSync(oldFile, 'utf8').replace(/^\uFEFF/, '')),
+      newJson: JSON.parse(readFileSync(newFile, 'utf8').replace(/^\uFEFF/, '')),
     };
   }
 
@@ -93,7 +93,7 @@ export function loadLockfilePair({ baseRef = 'HEAD', filePath = 'package-lock.js
 
   const newRaw = readFileSync(filePath, 'utf8');
   return {
-    oldJson: JSON.parse(oldRaw),
-    newJson: JSON.parse(newRaw),
+    oldJson: JSON.parse(oldRaw.replace(/^\uFEFF/, '')),
+    newJson: JSON.parse(newRaw.replace(/^\uFEFF/, '')),
   };
 }

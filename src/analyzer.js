@@ -182,7 +182,7 @@ export function analyzePackage(files, skippedFiles = []) {
   const pkgBuf = files.get('package.json');
   if (pkgBuf) {
     try {
-      const pkgJson = JSON.parse(pkgBuf.toString('utf8'));
+      const pkgJson = JSON.parse(pkgBuf.toString('utf8').replace(/^\uFEFF/, ''));
       const scripts = pkgJson?.scripts || {};
       for (const [hookName, cmd] of Object.entries(scripts)) {
         if (LIFECYCLE_HOOKS.has(hookName) && typeof cmd === 'string') {
